@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::prelude::*;
-use std::io::BufReader;
+use std::io::{stdin, BufReader};
 use std::path::Path;
 
 use clap::{App, Arg};
@@ -16,11 +16,6 @@ pub struct Config {
 pub enum CatError {
     InvalidNumberOfArguments,
     FailedToReadFile,
-}
-
-struct ReadResult {
-    buffer: String,
-    n_lines: usize,
 }
 
 type CatResult<T> = Result<T, CatError>;
@@ -40,7 +35,11 @@ impl Config {
                     .long("number-nonblank")
                     .takes_value(false),
             )
-            .arg(Arg::new("files").required(true).min_values(1))
+            .arg(
+                Arg::new("files")
+                    .default_value("-")
+                    .min_values(1),
+            )
             .get_matches();
         Ok(Self {
             files: matches
@@ -54,38 +53,37 @@ impl Config {
         })
     }
 
-    fn read_file(&self, file: &str, mut n_lines: usize) -> CatResult<ReadResult> {
+    fn read_file(&self, file: &str) -> CatResult<String> {
         let mut buffer = String::new();
-        match File::open(Path::new(&file)) {
-            Ok(file) => {
-                let buf_reader = BufReader::new(file);
-                for line in buf_reader.lines() {
-                    let line = line.map_err(|_| CatError::FailedToReadFile)?;
-                    if !line.is_empty() && self.number_nonblank_lines {
-                        buffer.push_str(&format!("{}\t", n_lines));
-                        n_lines += 1;
-                    } else if self.number_lines {
-                        buffer.push_str(&format!("{}\t", n_lines));
-                        n_lines += 1;
-                    }
-                    buffer.push_str(&line);
-                    buffer.push('\n');
-                }
-                Ok(ReadResult { buffer, n_lines })
+        let mut n_lines = 1;
+        // Note: this is refered to as a "trait object". The same thing can be
+        // achieved by using a &dyn T type to an object that implements a trait
+        // T. Here it doesn't work because the object would be dropped when the
+        // match's arm exits. I believe using Box is dynamic dispatching like
+        // in cpp
+        let reader: Box<dyn BufRead> = match file {
+            "-" => Box::new(BufReader::new(stdin())),
+            _ => Box::new(BufReader::new(
+                File::open(Path::new(&file)).map_err(|_| CatError::FailedToReadFile)?,
+            )),
+        };
+        for line in reader.lines() {
+            let line = line.map_err(|_| CatError::FailedToReadFile)?;
+            if (!line.is_empty() && self.number_nonblank_lines) || (self.number_lines) {
+                buffer.push_str(&format!("{:>6}\t", n_lines));
+                n_lines += 1;
             }
-            Err(_) => Err(CatError::FailedToReadFile),
+            buffer.push_str(&line);
+            buffer.push('\n');
         }
+        Ok(buffer)
     }
 
     pub fn cat(&self) -> String {
         let mut buffer = String::new();
-        let mut n_lines = 1;
         for file in &self.files {
-            match self.read_file(&file, n_lines) {
-                Ok(read_result) => {
-                    n_lines += read_result.n_lines;
-                    buffer.push_str(&read_result.buffer);
-                }
+            match self.read_file(file) {
+                Ok(file_buffer) => buffer.push_str(&file_buffer),
                 Err(_) => eprintln!("Failed to read file {}", file),
             }
         }
@@ -95,7 +93,6 @@ impl Config {
 
 pub fn run() -> CatResult<()> {
     let config = Config::from_args()?;
-    println!("{:#?}", config);
-    println!("{}", config.cat());
+    print!("{}", config.cat());
     Ok(())
 }
