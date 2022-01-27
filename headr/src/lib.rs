@@ -1,3 +1,7 @@
+use std::fs::File;
+use std::io::{self, stdin, BufRead, BufReader};
+use std::path::Path;
+
 use clap::{App, Arg};
 
 type HeadResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -47,6 +51,59 @@ impl Config {
     }
 
     pub fn head(&self) -> HeadResult<String> {
-        Ok("".to_owned())
+        match self.files[0].as_ref() {
+            "-" => {
+                // Read from stdin
+                let mut reader = BufReader::new(stdin());
+                self.read_file(&mut reader)
+            }
+            _ => match self.files.len() {
+                1 => {
+                    let mut reader = BufReader::new(File::open(Path::new(&self.files[0]))?);
+                    Ok(self.read_file(&mut reader)?)
+                }
+                _ => {
+                    let mut buffer = String::new();
+                    for file in &self.files {
+                        buffer.push_str(&Self::make_banner(file));
+                        let mut reader = BufReader::new(File::open(Path::new(&file))?);
+                        buffer.push_str(&self.read_file(&mut reader)?);
+                        buffer.push_str("\n\n");
+                    }
+                    buffer.pop();
+                    Ok(buffer)
+                }
+            },
+        }
+    }
+
+    pub fn make_banner(file: &str) -> String {
+        format!("==> {} <==\n", file)
+    }
+
+    fn read_file(&self, reader: &mut dyn BufRead) -> HeadResult<String> {
+        if let Some(n_lines) = self.n_lines {
+            // Return top n lines
+            Ok(reader
+                .lines()
+                .take(n_lines)
+                .collect::<io::Result<Vec<String>>>()?
+                .join("\n"))
+        } else if let Some(n_bytes) = self.n_bytes {
+            // Return top n bytes
+            let mut buffer = vec![0u8; n_bytes];
+            // NOTE: can't use .take() because of trait object
+            let mut idx = 0;
+            loop {
+                match reader.read(&mut buffer[idx..])? {
+                    0 => break,
+                    n => idx = n,
+                }
+            }
+            println!("{:?}", buffer);
+            Ok(String::from_utf8(buffer)?)
+        } else {
+            unreachable!();
+        }
     }
 }
